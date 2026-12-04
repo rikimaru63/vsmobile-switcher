@@ -167,11 +167,11 @@ class MultiProfileWebViewController {
                 } else {
                     ProfileStore.getInstance().getProfile(profileId)
                 }
-                profile?.let {
-                    it.cookieManager.removeAllCookies {
-                        it.cookieManager.flush()
+                profile?.let { targetProfile ->
+                    targetProfile.cookieManager.removeAllCookies {
+                        targetProfile.cookieManager.flush()
                     }
-                    it.webStorage.deleteAllData()
+                    targetProfile.webStorage.deleteAllData()
                 }
             } else {
                 val cm = CookieManager.getInstance()
