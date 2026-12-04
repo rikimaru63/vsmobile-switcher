@@ -1,0 +1,684 @@
+package jp.local.vsmobileswitcher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import jp.local.vsmobileswitcher.model.AccountProfile
+import jp.local.vsmobileswitcher.model.AppSettings
+import jp.local.vsmobileswitcher.model.BatchProfileParser
+import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import java.util.Locale
+
+@Composable
+fun WeeklyStatsDialog(
+    profile: AccountProfile,
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+    onSave: (wins: Int, losses: Int) -> Unit,
+) {
+    val weekKey = remember(settings.resetHourJst) {
+        WeeklyStatsEvaluator.currentWeekKey(resetHourJst = settings.resetHourJst)
+    }
+    val initialRecord = remember(profile, weekKey) {
+        WeeklyStatsEvaluator.effectiveWeeklyRecord(profile, weekKey)
+    }
+
+    var inputMode by remember { mutableIntStateOf(0) } // 0 = 勝/敗, 1 = 試合数/勝率%
+    var wins by remember { mutableIntStateOf(initialRecord.wins) }
+    var losses by remember { mutableIntStateOf(initialRecord.losses) }
+
+    var matchesText by remember {
+        mutableStateOf(if (initialRecord.matches > 0) initialRecord.matches.toString() else "")
+    }
+    var rateText by remember {
+        val rate = if (initialRecord.matches > 0) {
+            String.format(Locale.US, "%.1f", initialRecord.wins * 100.0 / initialRecord.matches)
+        } else {
+            ""
+        }
+        mutableStateOf(rate)
+    }
+
+    val effectivePair = if (inputMode == 0) {
+        wins to losses
+    } else {
+        val m = matchesText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val r = rateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+        WeeklyStatsEvaluator.estimateWinsLosses(m, r)
+    }
+
+    val preview = WeeklyStatsEvaluator.evaluate(
+        weekKey = weekKey,
+        wins = effectivePair.first,
+        losses = effectivePair.second,
+        targetMatches = settings.promotionMatchThreshold,
+        thresholdPercent = settings.promotionWinRatePercent,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        title = {
+            Column {
+                Text(
+                    text = "${profile.name} — 今週の戦績",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                )
+                Text(
+                    text = "集計週: $weekKey〜 (月曜${settings.resetHourJst}:00自動リセット)",
+                    color = AppColors.TextSecondary,
+                    fontSize = 11.sp,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                // Live risk preview
+                Surface(
+                    color = AppColors.riskBackground(preview.risk),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = preview.headline,
+                            color = AppColors.riskForeground(preview.risk),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = preview.detail,
+                            color = AppColors.riskForeground(preview.risk).copy(alpha = 0.9f),
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                TabRow(
+                    selectedTabIndex = inputMode,
+                    containerColor = AppColors.SurfaceVariant,
+                ) {
+                    Tab(
+                        selected = inputMode == 0,
+                        onClick = {
+                            wins = effectivePair.first
+                            losses = effectivePair.second
+                            inputMode = 0
+                        },
+                        text = { Text("勝・敗で入力", fontSize = 12.sp) },
+                    )
+                    Tab(
+                        selected = inputMode == 1,
+                        onClick = {
+                            val total = wins + losses
+                            matchesText = if (total > 0) total.toString() else ""
+                            rateText = if (total > 0) String.format(Locale.US, "%.1f", wins * 100.0 / total) else ""
+                            inputMode = 1
+                        },
+                        text = { Text("試合数・勝率%", fontSize = 12.sp) },
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                if (inputMode == 0) {
+                    CounterStepperRow(
+                        label = "勝利数",
+                        value = wins,
+                        onChange = { wins = it.coerceAtLeast(0) },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    CounterStepperRow(
+                        label = "敗北数",
+                        value = losses,
+                        onChange = { losses = it.coerceAtLeast(0) },
+                    )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = matchesText,
+                            onValueChange = { matchesText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("試合数") },
+                            placeholder = { Text("例: 19") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = rateText,
+                            onValueChange = {
+                                rateText = it.filter { ch -> ch.isDigit() || ch == '.' }
+                            },
+                            label = { Text("勝率 (%)") },
+                            placeholder = { Text("例: 73.7") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "換算プレビュー: ${effectivePair.first}勝 ${effectivePair.second}敗",
+                        color = AppColors.Primary,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                TextButton(
+                    onClick = {
+                        wins = 0
+                        losses = 0
+                        matchesText = ""
+                        rateText = ""
+                    },
+                ) {
+                    Text("今週の記録を0にリセット", color = AppColors.TextSecondary, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(effectivePair.first, effectivePair.second) },
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+            ) {
+                Text("保存", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
+}
+
+@Composable
+private fun CounterStepperRow(
+    label: String,
+    value: Int,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            color = AppColors.TextPrimary,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            modifier = Modifier.width(52.dp),
+        )
+        OutlinedButton(
+            onClick = { onChange(value - 1) },
+            enabled = value > 0,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.width(50.dp),
+        ) {
+            Text("-1", maxLines = 1)
+        }
+        OutlinedTextField(
+            value = value.toString(),
+            onValueChange = { raw ->
+                val digits = raw.filter { it.isDigit() }
+                onChange(digits.toIntOrNull() ?: 0)
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.width(64.dp),
+        )
+        Button(
+            onClick = { onChange(value + 1) },
+            colors = ButtonDefaults.buttonColors(containerColor = AppColors.SurfaceVariant),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.width(50.dp),
+        ) {
+            Text("+1", color = AppColors.TextPrimary, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun ProfileEditDialog(
+    initial: AccountProfile?,
+    nextColorIndex: Int,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        email: String,
+        note: String,
+        colorIndex: Int,
+        customStartUrl: String?,
+        pinned: Boolean,
+        archived: Boolean,
+    ) -> Unit,
+    onClearCookies: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var email by remember { mutableStateOf(initial?.email.orEmpty()) }
+    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
+    var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: nextColorIndex) }
+    var customStartUrl by remember { mutableStateOf(initial?.customStartUrl.orEmpty()) }
+    var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
+    var archived by remember { mutableStateOf(initial?.archived ?: false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        title = {
+            Text(
+                text = if (initial == null) "プロファイルを追加" else "プロファイルを編集",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("表示名（例: メイン1 / サブ05）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("バンダイナムコID メールアドレス") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("メモ（カード番号下4桁・階級など）") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("識別カラー", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppColors.ProfilePalette.forEachIndexed { idx, color ->
+                        val selected = Math.floorMod(colorIndex, AppColors.ProfilePalette.size) == idx
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.5.dp, Color.White, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable { colorIndex = idx },
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customStartUrl,
+                    onValueChange = { customStartUrl = it },
+                    label = { Text("個別開始URL（空欄なら共通ホーム）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("一覧の上部にピン留め", fontSize = 13.sp)
+                    Switch(checked = pinned, onCheckedChange = { pinned = it })
+                }
+
+                if (initial != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("アーカイブ（昇格済・休止）", fontSize = 13.sp)
+                            Text(
+                                "通常の稼働一覧から隠します",
+                                fontSize = 11.sp,
+                                color = AppColors.TextSecondary,
+                            )
+                        }
+                        Switch(checked = archived, onCheckedChange = { archived = it })
+                    }
+
+                    HorizontalDivider(color = AppColors.Divider)
+
+                    if (onClearCookies != null) {
+                        OutlinedButton(
+                            onClick = onClearCookies,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("この垢のCookieを消去（ログアウト）", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (onDelete != null) {
+                        if (!confirmDelete) {
+                            TextButton(
+                                onClick = { confirmDelete = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("このプロファイルを削除", color = AppColors.Accent, fontSize = 12.sp)
+                            }
+                        } else {
+                            Button(
+                                onClick = onDelete,
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("本当に削除する（Cookieも消去）", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name.trim().ifBlank { email.substringBefore('@').ifBlank { "新規垢" } },
+                        email.trim(),
+                        note.trim(),
+                        colorIndex,
+                        customStartUrl.trim().takeIf { it.isNotEmpty() },
+                        pinned,
+                        archived,
+                    )
+                },
+                enabled = name.isNotBlank() || email.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+            ) {
+                Text("保存", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
+}
+
+@Composable
+fun BatchImportDialog(
+    existingEmails: Set<String>,
+    startIndex: Int,
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    var rawText by remember { mutableStateOf("") }
+    val parsed = remember(rawText, startIndex) {
+        BatchProfileParser.parse(rawText, startIndex = startIndex)
+    }
+    val newCount = parsed.count { !existingEmails.contains(it.email.lowercase()) }
+    val duplicateCount = parsed.size - newCount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        title = { Text("アカウントを一括登録", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "1行に1アカウント貼り付けてください。\n「名前, メアド, メモ」またはメアドだけの行も認識します。",
+                    color = AppColors.TextSecondary,
+                    fontSize = 12.sp,
+                )
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = {
+                        Text(
+                            text = "メイン1, main1@example.com, カード01\nサブ2, sub2@example.com\nsub3@example.com",
+                            fontSize = 12.sp,
+                        )
+                    },
+                    minLines = 6,
+                    maxLines = 12,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "認識結果: 新規追加 ${newCount}件" +
+                        if (duplicateCount > 0) " / 重複スキップ ${duplicateCount}件" else "",
+                    color = if (newCount > 0) AppColors.RiskSafeFg else AppColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onImport(rawText) },
+                enabled = newCount > 0,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+            ) {
+                Text("${newCount}件を追加", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
+}
+
+@Composable
+fun SettingsDialog(
+    controller: AppController,
+    currentBrowserUrl: String,
+    onDismiss: () -> Unit,
+    onCopyBackup: (String) -> Unit,
+    onFeedback: (String) -> Unit,
+) {
+    val currentSettings = controller.settings
+    var homeUrl by remember { mutableStateOf(currentSettings.defaultHomeUrl) }
+    var resetHour by remember { mutableIntStateOf(currentSettings.resetHourJst) }
+    var matchThreshold by remember { mutableStateOf(currentSettings.promotionMatchThreshold.toString()) }
+    var rateThreshold by remember { mutableStateOf(currentSettings.promotionWinRatePercent.toString()) }
+    var importJsonText by remember { mutableStateOf("") }
+    var showImportField by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        title = { Text("設定・バックアップ", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = homeUrl,
+                    onValueChange = { homeUrl = it },
+                    label = { Text("共通ホームURL（切替時に開くページ）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (currentBrowserUrl.isNotBlank()) {
+                    TextButton(onClick = { homeUrl = currentBrowserUrl }) {
+                        Text("今開いているページをセット", fontSize = 12.sp)
+                    }
+                }
+
+                Text("月曜リセット時刻 (JST)", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = resetHour == 7,
+                        onClick = { resetHour = 7 },
+                        label = { Text("月曜 7:00") },
+                    )
+                    FilterChip(
+                        selected = resetHour == 0,
+                        onClick = { resetHour = 0 },
+                        label = { Text("月曜 0:00") },
+                    )
+                }
+
+                Text("強制昇格判定ライン", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = matchThreshold,
+                        onValueChange = { matchThreshold = it.filter { c -> c.isDigit() } },
+                        label = { Text("試合数") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = rateThreshold,
+                        onValueChange = { rateThreshold = it.filter { c -> c.isDigit() } },
+                        label = { Text("勝率(%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                HorizontalDivider(color = AppColors.Divider)
+
+                Text("プロファイル一覧のバックアップ", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Text(
+                    text = "※垢名・メアド・メモ・戦績のみ（Cookie/パスワードは含まれません）",
+                    fontSize = 11.sp,
+                    color = AppColors.TextSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onCopyBackup(controller.exportBackupJson()) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("JSONコピー", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { showImportField = !showImportField },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("JSON復元", fontSize = 12.sp)
+                    }
+                }
+
+                if (showImportField) {
+                    OutlinedTextField(
+                        value = importJsonText,
+                        onValueChange = { importJsonText = it },
+                        placeholder = { Text("バックアップJSONを貼り付け") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            controller.importBackupJson(importJsonText)
+                                .onSuccess { res ->
+                                    showImportField = false
+                                    importJsonText = ""
+                                    onFeedback("復元完了: ${res.addedCount}件追加（スキップ${res.skippedCount}件）")
+                                }
+                                .onFailure { err ->
+                                    onFeedback("JSONの読み込みに失敗: ${err.message}")
+                                }
+                        },
+                        enabled = importJsonText.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("このJSONを読み込む")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val updated: AppSettings = currentSettings.copy(
+                        defaultHomeUrl = homeUrl.trim().ifBlank { currentSettings.defaultHomeUrl },
+                        resetHourJst = resetHour.coerceIn(0, 23),
+                        promotionMatchThreshold = matchThreshold.toIntOrNull()?.coerceAtLeast(1) ?: 20,
+                        promotionWinRatePercent = rateThreshold.toIntOrNull()?.coerceIn(1, 99) ?: 70,
+                    )
+                    controller.updateSettings(updated)
+                    onDismiss()
+                    onFeedback("設定を保存しました")
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+            ) {
+                Text("保存", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("閉じる")
+            }
+        },
+    )
+}
