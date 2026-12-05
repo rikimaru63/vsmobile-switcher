@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,8 +32,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -72,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,7 +83,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import jp.local.vsmobileswitcher.model.AccountProfile
 import jp.local.vsmobileswitcher.model.CardWeeklyRisk
+import jp.local.vsmobileswitcher.model.DetectedPageStats
 import jp.local.vsmobileswitcher.model.WeeklyEvaluation
+import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import jp.local.vsmobileswitcher.model.formatCardNumberForDisplay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -97,8 +104,10 @@ fun MainScreen(controller: AppController) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showBatchImportDialog by remember { mutableStateOf(false) }
     var statsTargetProfile by remember { mutableStateOf<AccountProfile?>(null) }
+    var cardViewProfile by remember { mutableStateOf<AccountProfile?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showBrowserMenu by remember { mutableStateOf(false) }
+    var dismissedScanSignature by remember { mutableStateOf<String?>(null) }
 
     fun showMessage(msg: String) {
         scope.launch {
@@ -111,6 +120,14 @@ fun MainScreen(controller: AppController) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
         showMessage(feedback)
+    }
+
+    LaunchedEffect(controller.lastAutoAppliedNotice) {
+        val notice = controller.lastAutoAppliedNotice
+        if (notice != null) {
+            showMessage(notice)
+            controller.consumeAutoAppliedNotice()
+        }
     }
 
     BackHandler(enabled = webState.canGoBack) {
@@ -134,12 +151,9 @@ fun MainScreen(controller: AppController) {
                     onPrev = { controller.switchRelative(-1) },
                     onNext = { controller.switchRelative(+1) },
                     onOpenSwitcher = { showSwitcherSheet = true },
-                    onCopyEmail = {
-                        val email = currentProfile?.email.orEmpty()
-                        if (email.isNotBlank()) {
-                            copyToClipboard("BNID Email", email, "メアドをコピー: $email")
-                        } else {
-                            showMessage("このプロファイルにメアドが未登録です")
+                    onOpenCardView = {
+                        if (currentProfile != null) {
+                            cardViewProfile = currentProfile
                         }
                     },
                     onOpenStats = {
@@ -162,6 +176,52 @@ fun MainScreen(controller: AppController) {
                                 currentProfile.email,
                                 "メアドをコピー: ${currentProfile.email}",
                             )
+                        },
+                    )
+                }
+
+                // Auto-detected card number banner (when profile doesn't have one saved yet)
+                val detectedCard = webState.pageScanResult.detectedCardNumber
+                if (currentProfile != null && webState.isOnVsMobilePage && !detectedCard.isNullOrBlank() && currentProfile.cardNumber.isBlank()) {
+                    DetectedCardBanner(
+                        cardNumber = detectedCard,
+                        onSaveCard = {
+                            controller.updateCardNumber(currentProfile.id, detectedCard)
+                            showMessage("カード番号を登録しました: $detectedCard")
+                        },
+                    )
+                }
+
+                // Auto-detected weekly stats banner on VS.モバイル pages
+                val bestDetected = webState.pageScanResult.bestStats
+                val scanSig = if (currentProfile != null && bestDetected != null) {
+                    "${currentProfile.id}:${webState.currentUrl}:${bestDetected.wins}:${bestDetected.losses}"
+                } else {
+                    null
+                }
+                val alreadyMatchesSaved = currentEvaluation != null && bestDetected != null &&
+                    currentEvaluation.wins == bestDetected.wins &&
+                    currentEvaluation.losses == bestDetected.losses
+
+                if (currentProfile != null &&
+                    webState.isOnVsMobilePage &&
+                    bestDetected != null &&
+                    !alreadyMatchesSaved &&
+                    scanSig != dismissedScanSignature
+                ) {
+                    DetectedStatsBanner(
+                        candidate = bestDetected,
+                        totalCandidates = webState.pageScanResult.statsCandidates.size,
+                        onApply = {
+                            controller.updateWeeklyRecord(currentProfile.id, bestDetected.wins, bestDetected.losses)
+                            dismissedScanSignature = scanSig
+                            showMessage("反映しました: ${bestDetected.matches}戦 ${bestDetected.wins}勝${bestDetected.losses}敗")
+                        },
+                        onShowAllCandidates = {
+                            statsTargetProfile = currentProfile
+                        },
+                        onDismiss = {
+                            dismissedScanSignature = scanSig
                         },
                     )
                 }
@@ -192,6 +252,19 @@ fun MainScreen(controller: AppController) {
                     onReload = { controller.webViewController.reload() },
                     onHome = {
                         controller.webViewController.loadUrl(controller.startUrlFor(currentProfile))
+                    },
+                    onScanPage = {
+                        showBrowserMenu = false
+                        dismissedScanSignature = null
+                        controller.webViewController.scanCurrentPage { result ->
+                            if (result.statsCandidates.isNotEmpty()) {
+                                statsTargetProfile = currentProfile
+                            } else if (result.detectedCardNumber != null) {
+                                showMessage("カード番号を検出: ${result.detectedCardNumber}")
+                            } else {
+                                showMessage("この画面から戦績・カード番号は見つかりませんでした")
+                            }
+                        }
                     },
                     onSetCurrentAsHome = {
                         showBrowserMenu = false
@@ -246,6 +319,9 @@ fun MainScreen(controller: AppController) {
                 showSwitcherSheet = false
                 controller.selectProfile(profile.id)
             },
+            onOpenCardView = { profile ->
+                cardViewProfile = profile
+            },
             onOpenStats = { profile ->
                 statsTargetProfile = profile
             },
@@ -271,15 +347,39 @@ fun MainScreen(controller: AppController) {
         )
     }
 
+    cardViewProfile?.let { target ->
+        val freshTarget = controller.profiles.firstOrNull { it.id == target.id } ?: target
+        CardQuickViewDialog(
+            profile = freshTarget,
+            evaluation = controller.evaluationFor(freshTarget),
+            onDismiss = { cardViewProfile = null },
+            onCopyCardNumber = { num ->
+                copyToClipboard("Card Number", num, "カード番号をコピー: $num")
+            },
+            onCopyEmail = { email ->
+                copyToClipboard("BNID Email", email, "メアドをコピー: $email")
+            },
+            onEditProfile = {
+                cardViewProfile = null
+                editingProfile = freshTarget
+            },
+            onOpenStats = {
+                cardViewProfile = null
+                statsTargetProfile = freshTarget
+            },
+        )
+    }
+
     if (showCreateDialog) {
         ProfileEditDialog(
             initial = null,
             nextColorIndex = controller.profiles.size,
             onDismiss = { showCreateDialog = false },
-            onSave = { name, email, note, colorIndex, customUrl, pinned, _ ->
+            onSave = { name, email, cardNumber, note, colorIndex, customUrl, pinned, _ ->
                 controller.addProfile(
                     name = name,
                     email = email,
+                    cardNumber = cardNumber,
                     note = note,
                     colorIndex = colorIndex,
                     customStartUrl = customUrl,
@@ -296,11 +396,12 @@ fun MainScreen(controller: AppController) {
             initial = target,
             nextColorIndex = target.colorIndex,
             onDismiss = { editingProfile = null },
-            onSave = { name, email, note, colorIndex, customUrl, pinned, archived ->
+            onSave = { name, email, cardNumber, note, colorIndex, customUrl, pinned, archived ->
                 controller.updateProfile(
                     target.copy(
                         name = name,
                         email = email,
+                        cardNumber = cardNumber,
                         note = note,
                         colorIndex = colorIndex,
                         customStartUrl = customUrl,
@@ -339,9 +440,19 @@ fun MainScreen(controller: AppController) {
 
     statsTargetProfile?.let { target ->
         val freshTarget = controller.profiles.firstOrNull { it.id == target.id } ?: target
+        val isActive = controller.activeProfile?.id == freshTarget.id
         WeeklyStatsDialog(
             profile = freshTarget,
             settings = controller.settings,
+            detectedCandidates = if (isActive) webState.pageScanResult.statsCandidates else emptyList(),
+            canScanCurrentPage = isActive && webState.currentUrl.isNotBlank(),
+            onRescanPage = {
+                controller.webViewController.scanCurrentPage { result ->
+                    if (result.statsCandidates.isEmpty()) {
+                        showMessage("画面から戦績テキストを検出できませんでした")
+                    }
+                }
+            },
             onDismiss = { statsTargetProfile = null },
             onSave = { wins, losses ->
                 controller.updateWeeklyRecord(freshTarget.id, wins, losses)
@@ -406,7 +517,7 @@ private fun TopSwitcherBar(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onOpenSwitcher: () -> Unit,
-    onCopyEmail: () -> Unit,
+    onOpenCardView: () -> Unit,
     onOpenStats: () -> Unit,
 ) {
     Row(
@@ -438,7 +549,7 @@ private fun TopSwitcherBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (profile == null) {
@@ -472,7 +583,18 @@ private fun TopSwitcherBar(
                                 RiskMiniBadge(evaluation = evaluation)
                             }
                         }
-                        if (profile.email.isNotBlank()) {
+                        val formattedCard = formatCardNumberForDisplay(profile.cardNumber)
+                        if (formattedCard.isNotEmpty()) {
+                            Text(
+                                text = formattedCard,
+                                color = AppColors.Primary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else if (profile.email.isNotBlank()) {
                             Text(
                                 text = profile.email,
                                 color = AppColors.TextSecondary,
@@ -506,6 +628,16 @@ private fun TopSwitcherBar(
 
         if (profile != null) {
             IconButton(
+                onClick = onOpenCardView,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CreditCard,
+                    contentDescription = "カード番号を大きく表示",
+                    tint = if (profile.cardNumber.isNotBlank()) AppColors.Primary else AppColors.TextSecondary,
+                )
+            }
+            IconButton(
                 onClick = onOpenStats,
                 modifier = Modifier.size(36.dp),
             ) {
@@ -513,16 +645,6 @@ private fun TopSwitcherBar(
                     imageVector = Icons.Default.Assessment,
                     contentDescription = "今週の戦績メモ",
                     tint = evaluation?.let { AppColors.riskForeground(it.risk) } ?: AppColors.TextSecondary,
-                )
-            }
-            IconButton(
-                onClick = onCopyEmail,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ContentCopy,
-                    contentDescription = "メアドをコピー",
-                    tint = AppColors.Primary,
                 )
             }
         }
@@ -589,6 +711,107 @@ private fun BnidLoginHelperBanner(
 }
 
 @Composable
+private fun DetectedCardBanner(
+    cardNumber: String,
+    onSaveCard: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF152936))
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.CreditCard,
+            contentDescription = null,
+            tint = AppColors.Primary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "カード番号を検出",
+                color = AppColors.Primary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = cardNumber,
+                color = AppColors.TextPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(
+            onClick = onSaveCard,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text("登録", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.Primary)
+        }
+    }
+}
+
+@Composable
+private fun DetectedStatsBanner(
+    candidate: DetectedPageStats,
+    totalCandidates: Int,
+    onApply: () -> Unit,
+    onShowAllCandidates: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val rateStr = WeeklyStatsEvaluator.formatRate(candidate.winRatePercent)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1A2A24))
+            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "画面から検出 (${candidate.label})",
+                color = AppColors.RiskSafeFg,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "${candidate.matches}戦 $rateStr (${candidate.wins}勝${candidate.losses}敗)",
+                color = AppColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (totalCandidates > 1) {
+            TextButton(
+                onClick = onShowAllCandidates,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text("他${totalCandidates - 1}件", fontSize = 11.sp, color = AppColors.TextSecondary)
+            }
+        }
+        TextButton(
+            onClick = onApply,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text("反映", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.RiskSafeFg)
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "閉じる",
+                tint = AppColors.TextSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun UnsupportedWebViewBanner() {
     Row(
         modifier = Modifier
@@ -623,6 +846,7 @@ private fun BrowserBottomBar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onHome: () -> Unit,
+    onScanPage: () -> Unit,
     onSetCurrentAsHome: () -> Unit,
     onOpenExternal: () -> Unit,
     onClearCookies: () -> Unit,
@@ -684,6 +908,11 @@ private fun BrowserBottomBar(
                         expanded = showMenu,
                         onDismissRequest = { onToggleMenu(false) },
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("今の画面から戦績を読み取る") },
+                            leadingIcon = { Icon(Icons.Default.FindInPage, contentDescription = null) },
+                            onClick = onScanPage,
+                        )
                         DropdownMenuItem(
                             text = { Text("このページを共通ホームに設定") },
                             leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },

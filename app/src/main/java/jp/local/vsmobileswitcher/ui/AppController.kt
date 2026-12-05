@@ -21,6 +21,41 @@ class AppController(
     var snapshot by mutableStateOf(repository.load())
         private set
 
+    var lastAutoAppliedNotice by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        webViewController.onPageScanned = { profileId, result ->
+            if (settings.autoApplyWeeklyStats) {
+                val weeklyOnly = result.statsCandidates.filter { it.isWeeklyLikely && !it.isTotalLikely }
+                if (weeklyOnly.size == 1) {
+                    val c = weeklyOnly.first()
+                    val target = profiles.firstOrNull { it.id == profileId }
+                    if (target != null) {
+                        val currentEval = evaluationFor(target)
+                        if (currentEval.wins != c.wins || currentEval.losses != c.losses) {
+                            updateWeeklyRecord(profileId, c.wins, c.losses)
+                            lastAutoAppliedNotice = "自動反映: ${target.name} (${c.matches}戦 ${c.wins}勝${c.losses}敗)"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumeAutoAppliedNotice() {
+        lastAutoAppliedNotice = null
+    }
+
+    fun updateCardNumber(profileId: String, cardNumber: String) {
+        val trimmed = cardNumber.trim()
+        if (trimmed.isEmpty()) return
+        val updatedList = profiles.map {
+            if (it.id == profileId) it.copy(cardNumber = trimmed) else it
+        }
+        updateSnapshot(snapshot.copy(profiles = updatedList))
+    }
+
     val settings: AppSettings get() = snapshot.settings
     val profiles: List<AccountProfile> get() = snapshot.profiles
 
@@ -81,6 +116,7 @@ class AppController(
     fun addProfile(
         name: String,
         email: String,
+        cardNumber: String,
         note: String,
         colorIndex: Int,
         customStartUrl: String?,
@@ -91,6 +127,7 @@ class AppController(
             id = ProfileRepository.generateProfileId(),
             name = name.trim().ifBlank { email.substringBefore('@').ifBlank { "新規アカウント" } },
             email = email.trim(),
+            cardNumber = cardNumber.trim(),
             note = note.trim(),
             colorIndex = colorIndex,
             customStartUrl = customStartUrl?.trim()?.takeIf { it.isNotEmpty() },
@@ -183,6 +220,7 @@ class AppController(
                         id = ProfileRepository.generateProfileId(),
                         name = entry.name,
                         email = entry.email,
+                        cardNumber = entry.cardNumber,
                         note = entry.note,
                         colorIndex = (profiles.size + toAdd.size) % AppColors.ProfilePalette.size,
                     ),

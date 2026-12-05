@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.PushPin
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,8 @@ import jp.local.vsmobileswitcher.model.AccountProfile
 import jp.local.vsmobileswitcher.model.CardWeeklyRisk
 import jp.local.vsmobileswitcher.model.WeeklyEvaluation
 import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import jp.local.vsmobileswitcher.model.formatCardNumberForDisplay
+import jp.local.vsmobileswitcher.model.normalizeCardNumberForSearch
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -87,6 +91,7 @@ fun ProfileSwitcherSheet(
     controller: AppController,
     onDismiss: () -> Unit,
     onSelectProfile: (AccountProfile) -> Unit,
+    onOpenCardView: (AccountProfile) -> Unit,
     onOpenStats: (AccountProfile) -> Unit,
     onEditProfile: (AccountProfile) -> Unit,
     onCopyEmail: (AccountProfile) -> Unit,
@@ -115,6 +120,7 @@ fun ProfileSwitcherSheet(
 
     val filteredList = remember(allProfiles, evaluatedMap, searchQuery, selectedFilter, selectedSort) {
         val q = searchQuery.trim().lowercase()
+        val normalizedQ = normalizeCardNumberForSearch(searchQuery)
         val base = allProfiles.filter { profile ->
             val eval = evaluatedMap[profile.id]
             val matchesFilter = when (selectedFilter) {
@@ -129,7 +135,8 @@ fun ProfileSwitcherSheet(
             if (q.isEmpty()) return@filter true
             profile.name.lowercase().contains(q) ||
                 profile.email.lowercase().contains(q) ||
-                profile.note.lowercase().contains(q)
+                profile.note.lowercase().contains(q) ||
+                (normalizedQ.isNotEmpty() && normalizeCardNumberForSearch(profile.cardNumber).contains(normalizedQ))
         }
 
         val comparator: Comparator<AccountProfile> = when (selectedSort) {
@@ -218,7 +225,7 @@ fun ProfileSwitcherSheet(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("名前・メアド・メモで検索", fontSize = 13.sp) },
+                placeholder = { Text("名前・カード番号(下4桁OK)・メアドで検索", fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -308,6 +315,7 @@ fun ProfileSwitcherSheet(
                             evaluation = evaluation,
                             isCurrent = isCurrent,
                             onSelect = { onSelectProfile(profile) },
+                            onOpenCardView = { onOpenCardView(profile) },
                             onOpenStats = { onOpenStats(profile) },
                             onCopyEmail = { onCopyEmail(profile) },
                             onTogglePin = {
@@ -383,6 +391,7 @@ private fun ProfileRowCard(
     evaluation: WeeklyEvaluation,
     isCurrent: Boolean,
     onSelect: () -> Unit,
+    onOpenCardView: () -> Unit,
     onOpenStats: () -> Unit,
     onCopyEmail: () -> Unit,
     onTogglePin: () -> Unit,
@@ -393,6 +402,7 @@ private fun ProfileRowCard(
     } else {
         BorderStroke(1.dp, AppColors.Divider)
     }
+    val formattedCard = formatCardNumberForDisplay(profile.cardNumber)
 
     Surface(
         modifier = Modifier
@@ -433,8 +443,48 @@ private fun ProfileRowCard(
                 RiskMiniBadge(evaluation = evaluation)
             }
 
+            if (formattedCard.isNotEmpty()) {
+                Spacer(Modifier.height(5.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable(onClick = onOpenCardView),
+                    color = Color(0xFF152536),
+                    shape = RoundedCornerShape(7.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CreditCard,
+                            contentDescription = null,
+                            tint = AppColors.Primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = formattedCard,
+                            color = AppColors.Primary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "拡大",
+                            color = AppColors.TextSecondary,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+            }
+
             if (profile.email.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = profile.email,
                     color = AppColors.TextSecondary,

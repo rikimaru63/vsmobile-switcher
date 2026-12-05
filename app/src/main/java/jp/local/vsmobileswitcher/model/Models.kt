@@ -25,6 +25,7 @@ data class AccountProfile(
     val id: String,
     val name: String,
     val email: String,
+    val cardNumber: String = "",
     val note: String = "",
     val colorIndex: Int = 0,
     val customStartUrl: String? = null,
@@ -34,6 +35,20 @@ data class AccountProfile(
     val weeklyRecord: WeeklyRecord? = null,
 )
 
+fun formatCardNumberForDisplay(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val compact = trimmed.replace(Regex("""[\s\-]"""), "")
+    return if (compact.length >= 8 && compact.all { it.isDigit() }) {
+        compact.chunked(4).joinToString(" ")
+    } else {
+        trimmed
+    }
+}
+
+fun normalizeCardNumberForSearch(raw: String): String =
+    raw.replace(Regex("""[\s\-]"""), "").lowercase()
+
 @Serializable
 data class AppSettings(
     val defaultHomeUrl: String = DEFAULT_VS_MOBILE_URL,
@@ -41,6 +56,7 @@ data class AppSettings(
     val promotionMatchThreshold: Int = 20,
     val promotionWinRatePercent: Int = 70,
     val activeProfileId: String? = null,
+    val autoApplyWeeklyStats: Boolean = false,
 )
 
 @Serializable

@@ -1,6 +1,8 @@
 package jp.local.vsmobileswitcher.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -68,22 +70,54 @@ class WeeklyStatsEvaluatorTest {
     }
 
     @Test
-    fun batchParserHandlesMultipleFormatsAndDeduplicates() {
+    fun batchParserHandlesCardNumbersAndDeduplicates() {
         val input = """
             # comment line
-            メイン垢, main@example.com, メモ1
-            sub01@example.com
-            サブ2: sub02@example.com バナパス1234
+            メイン垢, main@example.com, 7020123456789012, メモ1
+            サブ1, sub01@example.com, 9012
+            sub02@example.com
+            サブ3: sub03@example.com 1234-5678-9012-3456
             重複, main@example.com
         """.trimIndent()
 
         val parsed = BatchProfileParser.parse(input)
-        assertEquals(3, parsed.size)
+        assertEquals(4, parsed.size)
         assertEquals("メイン垢", parsed[0].name)
         assertEquals("main@example.com", parsed[0].email)
+        assertEquals("7020123456789012", parsed[0].cardNumber)
         assertEquals("メモ1", parsed[0].note)
-        assertEquals("sub01@example.com", parsed[1].email)
-        assertEquals("サブ2", parsed[2].name)
+        assertEquals("9012", parsed[1].cardNumber)
+        assertEquals("", parsed[1].note)
         assertEquals("sub02@example.com", parsed[2].email)
+        assertEquals("1234-5678-9012-3456", parsed[3].cardNumber)
+    }
+
+    @Test
+    fun cardNumberFormatterChunksDigits() {
+        assertEquals("7020 1234 5678 9012", formatCardNumberForDisplay("7020123456789012"))
+        assertEquals("7020 1234 5678 9012 3456", formatCardNumberForDisplay("7020-1234-5678-9012-3456"))
+        assertEquals("9012", formatCardNumberForDisplay("9012"))
+    }
+
+    @Test
+    fun pageParserPrioritizesWeeklyStatsOverTotalAndDetectsCardNumber() {
+        val samplePage = """
+            マイページ
+            アクセスコード: 7020 1234 5678 9012 3456
+            通算戦績
+            対戦数 412戦 勝率 61.4%
+            クラスマッチG ソロ 週間戦績
+            週間対戦数 19戦
+            週間勝率 73.7%
+        """.trimIndent()
+
+        val result = VsMobilePageParser.parsePageText(samplePage)
+        assertEquals("7020 1234 5678 9012 3456", result.detectedCardNumber)
+        assertNotNull(result.bestStats)
+        val best = result.bestStats!!
+        assertTrue(best.isWeeklyLikely)
+        assertEquals(19, best.matches)
+        assertEquals(14, best.wins)
+        assertEquals(5, best.losses)
     }
 }

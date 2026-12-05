@@ -45,21 +45,179 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import jp.local.vsmobileswitcher.model.AccountProfile
 import jp.local.vsmobileswitcher.model.AppSettings
 import jp.local.vsmobileswitcher.model.BatchProfileParser
+import jp.local.vsmobileswitcher.model.DetectedPageStats
+import jp.local.vsmobileswitcher.model.WeeklyEvaluation
 import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import jp.local.vsmobileswitcher.model.formatCardNumberForDisplay
 import java.time.LocalDate
 import java.util.Locale
+
+@Composable
+fun CardQuickViewDialog(
+    profile: AccountProfile,
+    evaluation: WeeklyEvaluation,
+    onDismiss: () -> Unit,
+    onCopyCardNumber: (String) -> Unit,
+    onCopyEmail: (String) -> Unit,
+    onEditProfile: () -> Unit,
+    onOpenStats: () -> Unit,
+) {
+    val formattedCard = formatCardNumberForDisplay(profile.cardNumber)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.profileColor(profile.colorIndex)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = profile.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Big arcade-friendly card number display
+                Surface(
+                    color = Color(0xFF101D2C),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "バナパス / カード番号",
+                            color = AppColors.TextSecondary,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        if (formattedCard.isNotEmpty()) {
+                            Text(
+                                text = formattedCard,
+                                color = AppColors.Primary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
+                                lineHeight = 28.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onCopyCardNumber(profile.cardNumber) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            ) {
+                                Text("カード番号をコピー", fontSize = 12.sp)
+                            }
+                        } else {
+                            Text(
+                                text = "未登録",
+                                color = AppColors.TextSecondary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "編集画面、またはVS.モバイルのカード情報画面を開くと自動検出できます",
+                                color = AppColors.TextSecondary,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+
+                // Weekly status badge
+                Surface(
+                    color = AppColors.riskBackground(evaluation.risk),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenStats),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = evaluation.headline,
+                            color = AppColors.riskForeground(evaluation.risk),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            text = evaluation.detail,
+                            color = AppColors.riskForeground(evaluation.risk).copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+
+                // Email & note quick info
+                if (profile.email.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("バンダイナムコID", color = AppColors.TextSecondary, fontSize = 10.sp)
+                            Text(profile.email, color = AppColors.TextPrimary, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { onCopyEmail(profile.email) }) {
+                            Text("コピー", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                if (profile.note.isNotBlank()) {
+                    Column {
+                        Text("メモ", color = AppColors.TextSecondary, fontSize = 10.sp)
+                        Text(profile.note, color = AppColors.TextPrimary, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+            ) {
+                Text("閉じる", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onEditProfile) {
+                Text("番号・情報を編集")
+            }
+        },
+    )
+}
 
 @Composable
 fun WeeklyStatsDialog(
     profile: AccountProfile,
     settings: AppSettings,
+    detectedCandidates: List<DetectedPageStats> = emptyList(),
+    canScanCurrentPage: Boolean = false,
+    onRescanPage: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (wins: Int, losses: Int) -> Unit,
 ) {
@@ -140,6 +298,67 @@ fun WeeklyStatsDialog(
                             color = AppColors.riskForeground(preview.risk).copy(alpha = 0.9f),
                             fontSize = 12.sp,
                         )
+                    }
+                }
+
+                // Auto-read from open VS.モバイル page
+                if (canScanCurrentPage) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = AppColors.SurfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "表示中の画面から自動読取",
+                                    color = AppColors.Primary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                TextButton(
+                                    onClick = onRescanPage,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text("再スキャン", fontSize = 11.sp)
+                                }
+                            }
+                            if (detectedCandidates.isEmpty()) {
+                                Text(
+                                    text = "戦績ページを開いた状態で「再スキャン」を押すと試合数・勝率を候補表示します",
+                                    color = AppColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                )
+                            } else {
+                                detectedCandidates.forEach { candidate ->
+                                    val rateLabel = WeeklyStatsEvaluator.formatRate(candidate.winRatePercent)
+                                    OutlinedButton(
+                                        onClick = {
+                                            wins = candidate.wins
+                                            losses = candidate.losses
+                                            matchesText = candidate.matches.toString()
+                                            rateText = String.format(Locale.US, "%.1f", candidate.winRatePercent)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = "[${candidate.label}] ${candidate.matches}戦 $rateLabel (${candidate.wins}勝${candidate.losses}敗)",
+                                            fontSize = 12.sp,
+                                            color = AppColors.TextPrimary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -299,6 +518,7 @@ fun ProfileEditDialog(
     onSave: (
         name: String,
         email: String,
+        cardNumber: String,
         note: String,
         colorIndex: Int,
         customStartUrl: String?,
@@ -310,6 +530,7 @@ fun ProfileEditDialog(
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var email by remember { mutableStateOf(initial?.email.orEmpty()) }
+    var cardNumber by remember { mutableStateOf(initial?.cardNumber.orEmpty()) }
     var note by remember { mutableStateOf(initial?.note.orEmpty()) }
     var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: nextColorIndex) }
     var customStartUrl by remember { mutableStateOf(initial?.customStartUrl.orEmpty()) }
@@ -339,6 +560,14 @@ fun ProfileEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    value = cardNumber,
+                    onValueChange = { cardNumber = it },
+                    label = { Text("カード番号（バナパス20桁 or 下4桁）") },
+                    placeholder = { Text("例: 7020 1234 5678 9012 3456") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
                     label = { Text("バンダイナムコID メールアドレス") },
@@ -349,7 +578,7 @@ fun ProfileEditDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("メモ（カード番号下4桁・階級など）") },
+                    label = { Text("メモ（階級・使用機体など）") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -451,6 +680,7 @@ fun ProfileEditDialog(
                     onSave(
                         name.trim().ifBlank { email.substringBefore('@').ifBlank { "新規垢" } },
                         email.trim(),
+                        cardNumber.trim(),
                         note.trim(),
                         colorIndex,
                         customStartUrl.trim().takeIf { it.isNotEmpty() },
@@ -493,7 +723,7 @@ fun BatchImportDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "1行に1アカウント貼り付けてください。\n「名前, メアド, メモ」またはメアドだけの行も認識します。",
+                    text = "1行に1アカウント貼り付けてください。\n「名前, メアド, カード番号, メモ」やメアドだけでも自動認識します。",
                     color = AppColors.TextSecondary,
                     fontSize = 12.sp,
                 )
@@ -502,7 +732,7 @@ fun BatchImportDialog(
                     onValueChange = { rawText = it },
                     placeholder = {
                         Text(
-                            text = "メイン1, main1@example.com, カード01\nサブ2, sub2@example.com\nsub3@example.com",
+                            text = "メイン1, main1@example.com, 7020123456789012, メモ\nサブ2, sub2@example.com, 9012\nsub3@example.com",
                             fontSize = 12.sp,
                         )
                     },
@@ -550,6 +780,7 @@ fun SettingsDialog(
     var resetHour by remember { mutableIntStateOf(currentSettings.resetHourJst) }
     var matchThreshold by remember { mutableStateOf(currentSettings.promotionMatchThreshold.toString()) }
     var rateThreshold by remember { mutableStateOf(currentSettings.promotionWinRatePercent.toString()) }
+    var autoApplyWeekly by remember { mutableStateOf(currentSettings.autoApplyWeeklyStats) }
     var importJsonText by remember { mutableStateOf("") }
     var showImportField by remember { mutableStateOf(false) }
 
@@ -615,6 +846,22 @@ fun SettingsDialog(
                     }
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("週間戦績を自動反映", fontSize = 13.sp)
+                        Text(
+                            "VS.モバイルで明確な週間戦績が1件だけ検出されたときに自動で記録",
+                            fontSize = 11.sp,
+                            color = AppColors.TextSecondary,
+                        )
+                    }
+                    Switch(checked = autoApplyWeekly, onCheckedChange = { autoApplyWeekly = it })
+                }
+
                 Text("月曜リセット時刻 (JST)", fontSize = 12.sp, color = AppColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -653,7 +900,7 @@ fun SettingsDialog(
 
                 Text("ユーザーデータのエクスポート / 復元", fontSize = 12.sp, color = AppColors.TextSecondary)
                 Text(
-                    text = "※垢名・メアド・メモ・戦績・設定をJSONで書き出し/復元できます（Cookie・パスワードは含まれません）。端末やGoogleドライブに保存可能。",
+                    text = "※垢名・カード番号・メアド・メモ・戦績・設定をJSONで書き出し/復元できます（Cookie・パスワードは含まれません）。端末やGoogleドライブに保存可能。",
                     fontSize = 11.sp,
                     color = AppColors.TextSecondary,
                 )
@@ -733,6 +980,7 @@ fun SettingsDialog(
                         resetHourJst = resetHour.coerceIn(0, 23),
                         promotionMatchThreshold = matchThreshold.toIntOrNull()?.coerceAtLeast(1) ?: 20,
                         promotionWinRatePercent = rateThreshold.toIntOrNull()?.coerceIn(1, 99) ?: 70,
+                        autoApplyWeeklyStats = autoApplyWeekly,
                     )
                     controller.updateSettings(updated)
                     onDismiss()

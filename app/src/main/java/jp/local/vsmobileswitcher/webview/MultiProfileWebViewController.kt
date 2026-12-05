@@ -18,6 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import jp.local.vsmobileswitcher.model.PageScanResult
+import jp.local.vsmobileswitcher.model.VsMobilePageParser
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 
 data class WebViewUiState(
     val activeProfileId: String? = null,
@@ -28,6 +32,9 @@ data class WebViewUiState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isOnBnidLoginPage: Boolean = false,
+    val isOnVsMobilePage: Boolean = false,
+    val pageScanResult: PageScanResult = PageScanResult(),
+    val lastScannedPageText: String = "",
     val lastError: String? = null,
 )
 
@@ -44,6 +51,9 @@ class MultiProfileWebViewController {
     private var container: FrameLayout? = null
     private var activeWebView: WebView? = null
     private var activeProfileId: String? = null
+    private val jsJson = Json { ignoreUnknownKeys = true }
+
+    var onPageScanned: ((profileId: String, result: PageScanResult) -> Unit)? = null
 
     fun attachContainer(frameLayout: FrameLayout) {
         if (container === frameLayout) return
@@ -116,10 +126,48 @@ class MultiProfileWebViewController {
             canGoBack = false,
             canGoForward = false,
             isOnBnidLoginPage = isBnidAuthUrl(normalizedUrl),
+            isOnVsMobilePage = isVsMobileUrl(normalizedUrl),
+            pageScanResult = PageScanResult(),
+            lastScannedPageText = "",
             lastError = null,
         )
 
         webView.loadUrl(normalizedUrl)
+    }
+
+    fun scanCurrentPage(onDone: ((PageScanResult) -> Unit)? = null) {
+        val webView = activeWebView ?: run {
+            onDone?.invoke(PageScanResult())
+            return
+        }
+        val profileId = activeProfileId ?: return
+        val script = "(function(){return document.body ? document.body.innerText : '';})();"
+        runCatching {
+            webView.evaluateJavascript(script) { raw ->
+                if (activeWebView !== webView || activeProfileId != profileId) return@evaluateJavascript
+                val decoded = decodeJsString(raw)
+                val scanResult = VsMobilePageParser.parsePageText(decoded)
+                uiState = uiState.copy(
+                    pageScanResult = scanResult,
+                    lastScannedPageText = decoded.take(3000),
+                )
+                if (scanResult.statsCandidates.isNotEmpty() || scanResult.detectedCardNumber != null) {
+                    onPageScanned?.invoke(profileId, scanResult)
+                }
+                onDone?.invoke(scanResult)
+            }
+        }.onFailure {
+            onDone?.invoke(PageScanResult())
+        }
+    }
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        return runCatching {
+            jsJson.decodeFromString<String>(raw)
+        }.getOrElse {
+            raw.trim('"')
+        }
     }
 
     fun loadUrl(url: String) {
@@ -273,12 +321,15 @@ class MultiProfileWebViewController {
                     canGoBack = view?.canGoBack() ?: false,
                     canGoForward = view?.canGoForward() ?: false,
                     isOnBnidLoginPage = isBnidAuthUrl(safeUrl),
+                    isOnVsMobilePage = isVsMobileUrl(safeUrl),
+                    pageScanResult = PageScanResult(),
                     lastError = null,
                 )
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url ?: uiState.currentUrl
+                val onVsMobile = isVsMobileUrl(safeUrl)
                 uiState = uiState.copy(
                     currentUrl = safeUrl,
                     pageTitle = view?.title.orEmpty(),
@@ -287,8 +338,17 @@ class MultiProfileWebViewController {
                     canGoBack = view?.canGoBack() ?: false,
                     canGoForward = view?.canGoForward() ?: false,
                     isOnBnidLoginPage = isBnidAuthUrl(safeUrl),
+                    isOnVsMobilePage = onVsMobile,
                 )
                 flushActiveCookies()
+                if (onVsMobile && view != null) {
+                    scanCurrentPage()
+                    view.postDelayed({
+                        if (activeWebView === view) {
+                            scanCurrentPage()
+                        }
+                    }, 650L)
+                }
             }
         }
 
@@ -317,6 +377,11 @@ class MultiProfileWebViewController {
             host.contains("bnid") ||
             lower.contains("/login") ||
             lower.contains("oauth")
+    }
+
+    private fun isVsMobileUrl(url: String): Boolean {
+        val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host.contains("vsmobile.jp") || host.contains("gundam-vs.jp")
     }
 
     private fun normalizeUrl(raw: String): String {
