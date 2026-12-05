@@ -1,5 +1,7 @@
 package jp.local.vsmobileswitcher.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -50,6 +53,7 @@ import jp.local.vsmobileswitcher.model.AccountProfile
 import jp.local.vsmobileswitcher.model.AppSettings
 import jp.local.vsmobileswitcher.model.BatchProfileParser
 import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import java.time.LocalDate
 import java.util.Locale
 
 @Composable
@@ -540,6 +544,7 @@ fun SettingsDialog(
     onCopyBackup: (String) -> Unit,
     onFeedback: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val currentSettings = controller.settings
     var homeUrl by remember { mutableStateOf(currentSettings.defaultHomeUrl) }
     var resetHour by remember { mutableIntStateOf(currentSettings.resetHourJst) }
@@ -547,6 +552,45 @@ fun SettingsDialog(
     var rateThreshold by remember { mutableStateOf(currentSettings.promotionWinRatePercent.toString()) }
     var importJsonText by remember { mutableStateOf("") }
     var showImportField by remember { mutableStateOf(false) }
+
+    val exportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val jsonText = controller.exportBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(jsonText.toByteArray(Charsets.UTF_8))
+                } ?: error("出力ストリームを開けませんでした")
+            }.onSuccess {
+                onFeedback("バックアップファイルを保存しました")
+            }.onFailure { err ->
+                onFeedback("保存に失敗: ${err.message}")
+            }
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("ファイルを読み込めませんでした")
+            }.onSuccess { rawJson ->
+                controller.importBackupJson(rawJson)
+                    .onSuccess { res ->
+                        onFeedback("復元完了: ${res.addedCount}件追加（既存スキップ${res.skippedCount}件）")
+                    }
+                    .onFailure { err ->
+                        onFeedback("JSONの形式エラー: ${err.message}")
+                    }
+            }.onFailure { err ->
+                onFeedback("読み込みに失敗: ${err.message}")
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -607,24 +651,48 @@ fun SettingsDialog(
 
                 HorizontalDivider(color = AppColors.Divider)
 
-                Text("プロファイル一覧のバックアップ", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Text("ユーザーデータのエクスポート / 復元", fontSize = 12.sp, color = AppColors.TextSecondary)
                 Text(
-                    text = "※垢名・メアド・メモ・戦績のみ（Cookie/パスワードは含まれません）",
+                    text = "※垢名・メアド・メモ・戦績・設定をJSONで書き出し/復元できます（Cookie・パスワードは含まれません）。端末やGoogleドライブに保存可能。",
                     fontSize = 11.sp,
                     color = AppColors.TextSecondary,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val dateStr = LocalDate.now(WeeklyStatsEvaluator.JST_ZONE).toString()
+                            exportFileLauncher.launch("vsmobile-switcher-backup-$dateStr.json")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Primary),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("ファイル保存", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("ファイル読込", fontSize = 12.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { onCopyBackup(controller.exportBackupJson()) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("JSONコピー", fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = { showImportField = !showImportField },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("JSON復元", fontSize = 12.sp)
+                        Text("貼り付け復元", fontSize = 12.sp)
                     }
                 }
 
