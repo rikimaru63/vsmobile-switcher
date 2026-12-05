@@ -21,11 +21,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -48,6 +53,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -513,12 +520,15 @@ private fun CounterStepperRow(
 @Composable
 fun ProfileEditDialog(
     initial: AccountProfile?,
+    initialPassword: String,
+    hasCommonPassword: Boolean,
     nextColorIndex: Int,
     onDismiss: () -> Unit,
     onSave: (
         name: String,
         email: String,
         cardNumber: String,
+        password: String,
         note: String,
         colorIndex: Int,
         customStartUrl: String?,
@@ -531,6 +541,8 @@ fun ProfileEditDialog(
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var email by remember { mutableStateOf(initial?.email.orEmpty()) }
     var cardNumber by remember { mutableStateOf(initial?.cardNumber.orEmpty()) }
+    var password by remember { mutableStateOf(initialPassword) }
+    var passwordVisible by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf(initial?.note.orEmpty()) }
     var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: nextColorIndex) }
     var customStartUrl by remember { mutableStateOf(initial?.customStartUrl.orEmpty()) }
@@ -574,6 +586,36 @@ fun ProfileEditDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = {
+                        Text(
+                            if (hasCommonPassword) {
+                                "個別パスワード（空欄なら共通パスを使用）"
+                            } else {
+                                "ログインパスワード（任意・暗号化保存）"
+                            },
+                        )
+                    },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "表示切替",
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "※端末内Android Keystoreで暗号化保存され、バックアップJSONには含まれません",
+                    fontSize = 10.sp,
+                    color = AppColors.TextSecondary,
                 )
                 OutlinedTextField(
                     value = note,
@@ -681,6 +723,7 @@ fun ProfileEditDialog(
                         name.trim().ifBlank { email.substringBefore('@').ifBlank { "新規垢" } },
                         email.trim(),
                         cardNumber.trim(),
+                        password,
                         note.trim(),
                         colorIndex,
                         customStartUrl.trim().takeIf { it.isNotEmpty() },
@@ -781,6 +824,10 @@ fun SettingsDialog(
     var matchThreshold by remember { mutableStateOf(currentSettings.promotionMatchThreshold.toString()) }
     var rateThreshold by remember { mutableStateOf(currentSettings.promotionWinRatePercent.toString()) }
     var autoApplyWeekly by remember { mutableStateOf(currentSettings.autoApplyWeeklyStats) }
+    var autoFillLogin by remember { mutableStateOf(currentSettings.autoFillLogin) }
+    var autoSubmitLogin by remember { mutableStateOf(currentSettings.autoSubmitLogin) }
+    var commonPassword by remember { mutableStateOf(controller.credentialStore.getCommonPassword()) }
+    var commonPasswordVisible by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var showImportField by remember { mutableStateOf(false) }
 
@@ -845,6 +892,68 @@ fun SettingsDialog(
                         Text("今開いているページをセット", fontSize = 12.sp)
                     }
                 }
+
+                HorizontalDivider(color = AppColors.Divider)
+
+                Text("自動ログイン設定（暗号化保存）", fontSize = 12.sp, color = AppColors.Primary, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = commonPassword,
+                    onValueChange = { commonPassword = it },
+                    label = { Text("共通パスワード（未設定アカウント用）") },
+                    visualTransformation = if (commonPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { commonPasswordVisible = !commonPasswordVisible }) {
+                            Icon(
+                                imageVector = if (commonPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "表示切替",
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "※Android Keystoreで端末内のみ暗号化保存。複数垢で同じパスワードを使う場合はここだけ登録すればOK（個別設定がある垢は個別を優先）。",
+                    fontSize = 10.sp,
+                    color = AppColors.TextSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ログイン画面で自動入力", fontSize = 13.sp)
+                        Text(
+                            "メアド・パスワードを自動で入力欄へセット",
+                            fontSize = 11.sp,
+                            color = AppColors.TextSecondary,
+                        )
+                    }
+                    Switch(checked = autoFillLogin, onCheckedChange = { autoFillLogin = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("自動でログインボタンを押す", fontSize = 13.sp)
+                        Text(
+                            "CAPTCHA・2段階認証・エラー表示時は自動で停止（1回のみ実行）",
+                            fontSize = 11.sp,
+                            color = AppColors.TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = autoSubmitLogin,
+                        enabled = autoFillLogin,
+                        onCheckedChange = { autoSubmitLogin = it },
+                    )
+                }
+
+                HorizontalDivider(color = AppColors.Divider)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -981,7 +1090,10 @@ fun SettingsDialog(
                         promotionMatchThreshold = matchThreshold.toIntOrNull()?.coerceAtLeast(1) ?: 20,
                         promotionWinRatePercent = rateThreshold.toIntOrNull()?.coerceIn(1, 99) ?: 70,
                         autoApplyWeeklyStats = autoApplyWeekly,
+                        autoFillLogin = autoFillLogin,
+                        autoSubmitLogin = autoFillLogin && autoSubmitLogin,
                     )
+                    controller.credentialStore.setCommonPassword(commonPassword)
                     controller.updateSettings(updated)
                     onDismiss()
                     onFeedback("設定を保存しました")

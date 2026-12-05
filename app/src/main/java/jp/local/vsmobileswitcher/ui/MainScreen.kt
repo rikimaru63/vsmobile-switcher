@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -167,9 +168,14 @@ fun MainScreen(controller: AppController) {
                     UnsupportedWebViewBanner()
                 }
 
-                if (currentProfile != null && webState.isOnBnidLoginPage && currentProfile.email.isNotBlank()) {
+                if (currentProfile != null && webState.isOnBnidLoginPage && (currentProfile.email.isNotBlank() || controller.credentialStore.resolveEffectivePassword(currentProfile.id).isNotEmpty())) {
+                    val hasEffectivePass = controller.credentialStore.resolveEffectivePassword(currentProfile.id).isNotEmpty()
                     BnidLoginHelperBanner(
                         profile = currentProfile,
+                        hasPassword = hasEffectivePass,
+                        onAutoLogin = {
+                            controller.triggerManualBnidAutoFill(autoSubmit = hasEffectivePass)
+                        },
                         onCopyEmail = {
                             copyToClipboard(
                                 "BNID Email",
@@ -373,10 +379,12 @@ fun MainScreen(controller: AppController) {
     if (showCreateDialog) {
         ProfileEditDialog(
             initial = null,
+            initialPassword = "",
+            hasCommonPassword = controller.credentialStore.hasCommonPassword(),
             nextColorIndex = controller.profiles.size,
             onDismiss = { showCreateDialog = false },
-            onSave = { name, email, cardNumber, note, colorIndex, customUrl, pinned, _ ->
-                controller.addProfile(
+            onSave = { name, email, cardNumber, password, note, colorIndex, customUrl, pinned, _ ->
+                val created = controller.addProfile(
                     name = name,
                     email = email,
                     cardNumber = cardNumber,
@@ -385,6 +393,9 @@ fun MainScreen(controller: AppController) {
                     customStartUrl = customUrl,
                     pinned = pinned,
                 )
+                if (password.isNotEmpty()) {
+                    controller.credentialStore.setProfilePassword(created.id, password)
+                }
                 showCreateDialog = false
                 showMessage("「$name」を追加しました")
             },
@@ -394,9 +405,11 @@ fun MainScreen(controller: AppController) {
     editingProfile?.let { target ->
         ProfileEditDialog(
             initial = target,
+            initialPassword = controller.credentialStore.getProfilePassword(target.id),
+            hasCommonPassword = controller.credentialStore.hasCommonPassword(),
             nextColorIndex = target.colorIndex,
             onDismiss = { editingProfile = null },
-            onSave = { name, email, cardNumber, note, colorIndex, customUrl, pinned, archived ->
+            onSave = { name, email, cardNumber, password, note, colorIndex, customUrl, pinned, archived ->
                 controller.updateProfile(
                     target.copy(
                         name = name,
@@ -409,6 +422,7 @@ fun MainScreen(controller: AppController) {
                         archived = archived,
                     ),
                 )
+                controller.credentialStore.setProfilePassword(target.id, password)
                 editingProfile = null
                 showMessage("プロファイルを更新しました")
             },
@@ -671,13 +685,15 @@ fun RiskMiniBadge(evaluation: WeeklyEvaluation) {
 @Composable
 private fun BnidLoginHelperBanner(
     profile: AccountProfile,
+    hasPassword: Boolean,
+    onAutoLogin: () -> Unit,
     onCopyEmail: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF172A3A))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -688,7 +704,7 @@ private fun BnidLoginHelperBanner(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = profile.email,
+                text = profile.email.ifBlank { "(メアド未登録)" },
                 color = AppColors.TextPrimary,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -696,16 +712,30 @@ private fun BnidLoginHelperBanner(
             )
         }
         TextButton(
-            onClick = onCopyEmail,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            onClick = onAutoLogin,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.ContentCopy,
+                imageVector = Icons.AutoMirrored.Filled.Login,
                 contentDescription = null,
                 modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text("メアドコピー", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (hasPassword) "自動ログイン" else "メアド入力",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        if (profile.email.isNotBlank()) {
+            IconButton(onClick = onCopyEmail, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = "メアドコピー",
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

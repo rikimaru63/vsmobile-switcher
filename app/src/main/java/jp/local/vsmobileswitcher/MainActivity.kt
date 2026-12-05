@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import jp.local.vsmobileswitcher.data.ProfileRepository
+import jp.local.vsmobileswitcher.data.SecureCredentialStore
 import jp.local.vsmobileswitcher.ui.AppController
 import jp.local.vsmobileswitcher.ui.MainScreen
 import jp.local.vsmobileswitcher.ui.VSMobileSwitcherTheme
@@ -19,8 +20,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val repository = ProfileRepository(applicationContext)
+        val credentialStore = SecureCredentialStore(applicationContext)
         webViewController = MultiProfileWebViewController()
-        appController = AppController(repository, webViewController)
+        appController = AppController(repository, credentialStore, webViewController)
 
         setContent {
             VSMobileSwitcherTheme {

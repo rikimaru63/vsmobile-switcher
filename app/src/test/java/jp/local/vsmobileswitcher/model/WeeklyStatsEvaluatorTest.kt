@@ -120,4 +120,22 @@ class WeeklyStatsEvaluatorTest {
         assertEquals(14, best.wins)
         assertEquals(5, best.losses)
     }
+
+    @Test
+    fun autoFillScriptEscapesQuotesAndParsesOutcome() {
+        val script = jp.local.vsmobileswitcher.webview.BnidAutoFillScript.buildScript(
+            email = "test+1@example.com",
+            password = """p@ss"word'\n123""",
+            autoSubmit = true,
+        )
+        assertTrue(script.contains("test+1@example.com"))
+        assertTrue(script.contains("allowSubmit = true"))
+
+        val rawJs = "\"{\\\"filledEmail\\\":true,\\\"filledPassword\\\":true,\\\"clickedSubmit\\\":false,\\\"blockedReason\\\":\\\"CAPTCHA\\\"}\""
+        val parsed = jp.local.vsmobileswitcher.webview.BnidAutoFillScript.parseJsOutcome(rawJs)
+        assertTrue(parsed.filledEmail)
+        assertTrue(parsed.filledPassword)
+        assertEquals(false, parsed.clickedSubmit)
+        assertEquals("CAPTCHA", parsed.blockedReason)
+    }
 }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import jp.local.vsmobileswitcher.data.ImportResult
 import jp.local.vsmobileswitcher.data.ProfileRepository
+import jp.local.vsmobileswitcher.data.SecureCredentialStore
 import jp.local.vsmobileswitcher.model.AccountProfile
 import jp.local.vsmobileswitcher.model.AppSettings
 import jp.local.vsmobileswitcher.model.AppStateSnapshot
@@ -12,10 +13,12 @@ import jp.local.vsmobileswitcher.model.BatchProfileParser
 import jp.local.vsmobileswitcher.model.WeeklyEvaluation
 import jp.local.vsmobileswitcher.model.WeeklyRecord
 import jp.local.vsmobileswitcher.model.WeeklyStatsEvaluator
+import jp.local.vsmobileswitcher.webview.AutoFillOutcome
 import jp.local.vsmobileswitcher.webview.MultiProfileWebViewController
 
 class AppController(
     private val repository: ProfileRepository,
+    val credentialStore: SecureCredentialStore,
     val webViewController: MultiProfileWebViewController,
 ) {
     var snapshot by mutableStateOf(repository.load())
@@ -40,6 +43,60 @@ class AppController(
                     }
                 }
             }
+        }
+
+        webViewController.onBnidLoginPageReady = { profileId, _ ->
+            if (settings.autoFillLogin) {
+                val target = profiles.firstOrNull { it.id == profileId }
+                if (target != null) {
+                    val password = credentialStore.resolveEffectivePassword(target.id)
+                    if (target.email.isNotBlank() || password.isNotEmpty()) {
+                        val shouldSubmit = settings.autoSubmitLogin && password.isNotEmpty()
+                        webViewController.runBnidAutoFill(
+                            email = target.email,
+                            password = password,
+                            autoSubmit = shouldSubmit,
+                        ) { outcome ->
+                            handleAutoFillFeedback(target.name, outcome)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun triggerManualBnidAutoFill(autoSubmit: Boolean) {
+        val target = activeProfile ?: return
+        val password = credentialStore.resolveEffectivePassword(target.id)
+        if (target.email.isBlank() && password.isEmpty()) {
+            lastAutoAppliedNotice = "メアド・パスワードが未設定です（編集または設定から登録してください）"
+            return
+        }
+        webViewController.runBnidAutoFill(
+            email = target.email,
+            password = password,
+            autoSubmit = autoSubmit && password.isNotEmpty(),
+        ) { outcome ->
+            handleAutoFillFeedback(target.name, outcome, explicitTrigger = true)
+        }
+    }
+
+    private fun handleAutoFillFeedback(
+        profileName: String,
+        outcome: AutoFillOutcome,
+        explicitTrigger: Boolean = false,
+    ) {
+        val notice = when {
+            outcome.blockedReason == "CAPTCHA" -> "CAPTCHA検出: 手動で認証してログインを押してください"
+            outcome.blockedReason == "2FA" -> "2段階認証コードを手動で入力してください"
+            outcome.blockedReason == "ERROR_PRESENT" -> "エラー表示中のため自動送信を停止しました"
+            outcome.clickedSubmit -> "「$profileName」で自動ログインを実行しました"
+            outcome.filledEmail || outcome.filledPassword -> "「$profileName」のログイン情報を入力しました"
+            explicitTrigger -> "入力欄が見つかりませんでした（ログイン画面で押してください）"
+            else -> null
+        }
+        if (notice != null) {
+            lastAutoAppliedNotice = notice
         }
     }
 
@@ -156,6 +213,7 @@ class AppController(
     fun deleteProfile(profileId: String) {
         val wasActive = activeProfile?.id == profileId
         webViewController.deleteProfileStorage(profileId)
+        credentialStore.removeProfilePassword(profileId)
         val remaining = profiles.filterNot { it.id == profileId }
         val nextActive = if (wasActive) {
             remaining.firstOrNull { !it.archived }?.id ?: remaining.firstOrNull()?.id

@@ -54,6 +54,8 @@ class MultiProfileWebViewController {
     private val jsJson = Json { ignoreUnknownKeys = true }
 
     var onPageScanned: ((profileId: String, result: PageScanResult) -> Unit)? = null
+    var onBnidLoginPageReady: ((profileId: String, pageKey: String) -> Unit)? = null
+    private var lastAutoLoginPageKey: String? = null
 
     fun attachContainer(frameLayout: FrameLayout) {
         if (container === frameLayout) return
@@ -117,6 +119,7 @@ class MultiProfileWebViewController {
 
         activeWebView = webView
         activeProfileId = profileId
+        lastAutoLoginPageKey = null
         uiState = WebViewUiState(
             activeProfileId = profileId,
             currentUrl = normalizedUrl,
@@ -133,6 +136,31 @@ class MultiProfileWebViewController {
         )
 
         webView.loadUrl(normalizedUrl)
+    }
+
+    fun runBnidAutoFill(
+        email: String,
+        password: String,
+        autoSubmit: Boolean,
+        onResult: ((AutoFillOutcome) -> Unit)? = null,
+    ) {
+        val webView = activeWebView ?: run {
+            onResult?.invoke(AutoFillOutcome())
+            return
+        }
+        val script = BnidAutoFillScript.buildScript(
+            email = email,
+            password = password,
+            autoSubmit = autoSubmit,
+        )
+        runCatching {
+            webView.evaluateJavascript(script) { raw ->
+                val outcome = BnidAutoFillScript.parseJsOutcome(raw)
+                onResult?.invoke(outcome)
+            }
+        }.onFailure {
+            onResult?.invoke(AutoFillOutcome())
+        }
     }
 
     fun scanCurrentPage(onDone: ((PageScanResult) -> Unit)? = null) {
@@ -330,6 +358,7 @@ class MultiProfileWebViewController {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url ?: uiState.currentUrl
                 val onVsMobile = isVsMobileUrl(safeUrl)
+                val onBnidLogin = isBnidAuthUrl(safeUrl)
                 uiState = uiState.copy(
                     currentUrl = safeUrl,
                     pageTitle = view?.title.orEmpty(),
@@ -337,10 +366,23 @@ class MultiProfileWebViewController {
                     isLoading = false,
                     canGoBack = view?.canGoBack() ?: false,
                     canGoForward = view?.canGoForward() ?: false,
-                    isOnBnidLoginPage = isBnidAuthUrl(safeUrl),
+                    isOnBnidLoginPage = onBnidLogin,
                     isOnVsMobilePage = onVsMobile,
                 )
                 flushActiveCookies()
+                val currentProfId = activeProfileId
+                if (onBnidLogin && view != null && currentProfId != null) {
+                    val uri = runCatching { Uri.parse(safeUrl) }.getOrNull()
+                    val pageKey = "$currentProfId|${uri?.host.orEmpty()}|${uri?.path.orEmpty()}"
+                    if (pageKey != lastAutoLoginPageKey) {
+                        lastAutoLoginPageKey = pageKey
+                        view.postDelayed({
+                            if (activeWebView === view && activeProfileId == currentProfId) {
+                                onBnidLoginPageReady?.invoke(currentProfId, pageKey)
+                            }
+                        }, 450L)
+                    }
+                }
                 if (onVsMobile && view != null) {
                     scanCurrentPage()
                     view.postDelayed({

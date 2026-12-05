@@ -57,6 +57,8 @@ data class AppSettings(
     val promotionWinRatePercent: Int = 70,
     val activeProfileId: String? = null,
     val autoApplyWeeklyStats: Boolean = false,
+    val autoFillLogin: Boolean = true,
+    val autoSubmitLogin: Boolean = false,
 )
 
 @Serializable
